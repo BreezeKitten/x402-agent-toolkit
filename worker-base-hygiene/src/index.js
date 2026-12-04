@@ -127,6 +127,8 @@ export default {
     const url = new URL(request.url), origin = url.origin, path = url.pathname.replace(/\/+$/, "") || "/";
     if (path === "/favicon.svg") return secHeaders(new Response(FAVICON_SVG, { headers: { "Content-Type": "image/svg+xml" } }));
     if (path === "/health") return secHeaders(new Response(JSON.stringify({ status: "ok", pay_to: PAY_TO }), { headers: { "Content-Type": "application/json" } }));
+    if (path === "/robots.txt") return new Response("User-agent: *\nAllow: /\nSitemap: " + url.origin + "/sitemap.xml\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    if (path === "/sitemap.xml") return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>' + url.origin + '/</loc></url></urlset>', { headers: { "Content-Type": "application/xml; charset=utf-8" } });
     if (path === "/.well-known/farcaster.json") return secHeaders(new Response(JSON.stringify({ frame: { version: "1", name: "Base Wallet Hygiene Check", iconUrl: `${origin}/favicon.svg`, homeUrl: origin, imageUrl: `${origin}/card/${PAY_TO}.svg`, buttonTitle: "Scan My Base Wallet", splashBackgroundColor: "#0b1120" } }), { headers: { "Content-Type": "application/json" } }));
     if (path === "/api/scan") {
       const addr = String(url.searchParams.get("address") || "").trim();
