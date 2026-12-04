@@ -12,7 +12,7 @@ An open-source, zero-custody, security-hardened suite of **4 production Cloudfla
 
 | Service | Live URL | Monetization & Protocol |
 | :--- | :--- | :--- |
-| **x402 Agent Toolkit v3.2** | `https://x402-agent-toolkit.x402-edge-tools.workers.dev` | **10 paid x402 v2 endpoints + Remote MCP (`/mcp`) + A2A Agent Card** (Base Mainnet USDC via PayAI Facilitator) |
+| **x402 Agent Toolkit v3.3** | `https://x402-agent-toolkit.x402-edge-tools.workers.dev` | **12 paid x402 v2 endpoints + Remote MCP (`/mcp`) + A2A Agent Card** (Base Mainnet USDC via PayAI Facilitator) |
 | **Taiwan Market Pulse** | `https://taiwan-market-pulse.x402-edge-tools.workers.dev` | Free KV + Cron-updated TWSE / Taiwan AI Supply Chain (`$NVDA/$TSM`) & Polymarket portal + RSS (`/feed.xml`) + RSL 1.0 (`/license.xml`) |
 | **ZeroLeak** | `https://zeroleak.x402-edge-tools.workers.dev` | 100% client-side "0 bytes uploaded" secret & PII scrubber (`script-src 'self'` CSP) + **on-chain Base USDC Pro unlock ($9)** |
 | **Base Wallet Hygiene Check** | `https://base-hygiene.x402-edge-tools.workers.dev` | Live Base Mainnet ERC-20 approval risk scanner + Farcaster Mini App (`/.well-known/farcaster.json`) + dynamic SVG grade cards + **$1 Base USDC CSV audit** |
@@ -20,12 +20,13 @@ An open-source, zero-custody, security-hardened suite of **4 production Cloudfla
 ### Public Directory Listings & Verified On-Chain Settlement
 - **x402scan:** `https://www.x402scan.com/server/660bd5c9-2bf6-491d-8293-c15b232d170a`
 - **A2A Registry:** `https://www.a2a-registry.org/agent/dev.workers.x402_agent_toolkit`
+- **402 Index:** Domain-verified provider (`402index.io`, all 12 endpoints registered)
 - **PayAPI Market:** Listed & settlement-verified on Base Mainnet
 - **Base Mainnet Settlement Address (Public Only):** `0xe7702c3d5918eeab4c4b96ad5c821256ee1cb417`
 
 ---
 
-## 10 Paid x402 v2 Endpoints & MCP Tools
+## 12 Paid x402 v2 Endpoints & MCP Tools
 
 All endpoints support `GET` and `POST`, embed official **x402 v2 Bazaar Discovery Extensions**, and are exposed via our Remote MCP Server (`POST /mcp`, where `initialize` & `tools/list` are free and `tools/call` settles via x402):
 
@@ -34,8 +35,10 @@ All endpoints support `GET` and `POST`, embed official **x402 v2 Bazaar Discover
 | `/api/ai-supply-chain` (`ai_supply_chain`) | `$0.030` | 24 Tier 1–3 Taiwan AI hardware suppliers (TWSE) mapped to `$NVDA/$TSM/$AVGO/$AMD/$SMCI` + composite AI Hardware Demand Index |
 | `/api/market-signals` (`market_signals`) | `$0.025` | Polymarket Gamma + live CLOB orderbook spread/imbalance/turnover signals & Multi-DEX cross-pool arbitrage spread |
 | `/api/tw-stock-intel` (`tw_stock_intel`) | `$0.020` | Official TWSE daily OHLCV, P/E, dividend yield, P/B, monthly revenue YoY/MoM & material disclosures (English JSON) |
+| `/api/tw-institutional-flows` (`tw_institutional_flows`) | `$0.020` | Official TWSE daily Foreign / Investment Trust / Dealer net flows (TWD & shares), margin & short balances, and 24-company AI supply chain positioning |
 | `/api/safe-fetch` (`safe_fetch`) | `$0.015` | **Agent Immune System**: Prompt Injection Firewall stripping zero-width unicode, hidden CSS/HTML comments & wallet-drain directives + SHA-256 digest |
 | `/api/deep-extract` (`deep_extract`) | `$0.015` | Structured HTML table parser (JSON objects/rows), hidden `__NEXT_DATA__` / JSON-LD SPA data island extractor & Markdown |
+| `/api/mcp-security-scan` (`mcp_security_scan`) | `$0.010` | **MCP Tool-Poisoning Scanner**: audits remote Streamable HTTP MCP servers (`initialize` + `tools/list`) for hidden prompt injections, stealth unicode & credential exfiltration |
 | `/api/x402-preflight` (`x402_preflight`) | `$0.005` | Preflight security & spec auditor for unknown x402 URLs (402 check, official USDC contract match, payTo validation, 0–100 trust score) |
 | `/api/repo-intel` (`repo_intel`) | `$0.005` | GitHub repository activity, latest release, maintenance health score + npm/PyPI registry metadata |
 | `/api/token-check` (`token_check`) | `$0.005` | DexScreener liquidity/volume + GoPlus contract security 0–100 risk score |

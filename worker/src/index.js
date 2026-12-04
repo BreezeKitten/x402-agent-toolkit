@@ -7,7 +7,8 @@ const MAX_UPSTREAM_BYTES = 1024 * 1024;
 const MAX_TWSE_BYTES = 3 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 9000;
 const MAX_REDIRECTS = 3;
-const USER_AGENT = "x402-agent-toolkit/2.0 (+https://x402.org)";
+const USER_AGENT = "x402-agent-toolkit/3.3 (+https://x402.org)";
+const FOUR02_INDEX_VERIFY_HASH = "7756cbcc25b1da3c3220ad9672d3b40d2cde777b278785e38c1e87823d7fe87d";
 const EVM_ADDR_RE = /^0x[a-fA-F0-9]{40}$/;
 const SOL_ADDR_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const TW_CODE_RE = /^[0-9A-Za-z]{4,6}$/;
@@ -97,6 +98,24 @@ const ROUTE_SPECS = {
     exampleInput: { address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", chain: "base" },
     inputSchema: { properties: { address: { type: "string", description: "Token contract address (0x... or Solana Base58)" }, chain: { type: "string", default: "base" } }, required: ["address"] },
     outputExample: { address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", chain: "base", risk_score: 0, risk_level: "low", risk_flags: [] }
+  },
+  "/api/tw-institutional-flows": {
+    amount: "20000", priceLabel: "$0.02",
+    serviceName: "Taiwan TWSE Institutional Flows & Margin Positioning (Foreign / Trust / Dealer)",
+    description: "Official TWSE daily institutional money-flow intelligence in clean English JSON: market-wide Foreign, Investment Trust & Dealer net buy/sell (TWD), per-stock institutional net shares (T86), margin financing & short-selling balances (MI_MARGN), top foreign net-bought/sold leaders, and 24-company AI hardware supply chain institutional positioning.",
+    tags: ["taiwan","twse","institutional-flows","foreign-investors","margin","quant","ai-supply-chain"],
+    exampleInput: { mode: "overview", limit: 10 },
+    inputSchema: { properties: { mode: { type: "string", enum: ["overview","ai_chain","ticker"], default: "overview", description: "overview (market totals + top foreign buys/sells + AI chain summary), ai_chain (24 AI hardware stocks), or ticker (single stock)." }, symbol: { type: "string", description: "Optional Taiwan stock code (e.g. 2330). Forces single-stock mode when provided." }, limit: { type: "integer", default: 10, description: "Number of top net-bought / net-sold stocks to return (1-30)." } } },
+    outputExample: { date: "2026-12-04", mode: "overview", market_summary_twd: { foreign_net: -41218359239, trust_net: 4992624084, dealer_net: -4921278086, total_net: -41147013241 }, top_foreign_net_buy: [{ code: "2317", name: "鴻海", foreign_net_shares: 12000000 }] }
+  },
+  "/api/mcp-security-scan": {
+    amount: "10000", priceLabel: "$0.01",
+    serviceName: "MCP Server Tool-Poisoning & Prompt-Injection Security Scanner",
+    description: "Before your AI agent connects to an unknown remote Streamable HTTP MCP server, scan it: executes initialize + tools/list, inspects every tool description & JSON schema for hidden prompt injections, zero-width/bidi unicode stealth chars, credential/wallet exfiltration instructions, and dangerous shell/execution surfaces, returning a 0-100 risk score, verdict & SHA-256 manifest digest.",
+    tags: ["mcp","security","tool-poisoning","prompt-injection","audit","agents","verification"],
+    exampleInput: { url: "https://x402-agent-toolkit.x402-edge-tools.workers.dev/mcp" },
+    inputSchema: { properties: { url: { type: "string", description: "Public Streamable HTTP MCP endpoint URL to audit (e.g. https://example.com/mcp)." } }, required: ["url"] },
+    outputExample: { target_url: "https://example.com/mcp", server_name: "example-mcp", tools_count: 10, risk_score: 0, verdict: "SAFE", findings: [], manifest_sha256: "abc..." }
   },
   "/api/site-intel": {
     amount: "3000", priceLabel: "$0.003",
@@ -361,8 +380,8 @@ function buildBazaarExtension(method, spec) { const isBody = method === "POST"; 
 function buildPaymentRequiredResponse(request, cfg, spec, errorMsg = "Payment required") { const reqs = buildPaymentRequirements(cfg, spec); const payload = { x402Version: 2, error: errorMsg, resource: { url: request.url, description: spec.description, mimeType: "application/json", serviceName: spec.serviceName, tags: spec.tags }, accepts: [reqs], extensions: buildBazaarExtension(request.method, spec) }; return jsonResponse(payload, 402, { "PAYMENT-REQUIRED": toBase64Utf8(JSON.stringify(payload)), "Cache-Control": "no-store" }, true); }
 async function verifyAndSettleWithFacilitator(cfg, paymentHeader, requirements) { let paymentPayload; try { paymentPayload = JSON.parse(fromBase64Utf8(paymentHeader)); } catch { return { ok: false, reason: "Invalid base64 JSON in payment header." }; } const version = Number(paymentPayload?.x402Version || 2); const body = JSON.stringify({ x402Version: version, paymentPayload, paymentRequirements: requirements }); const vr = await fetch(cfg.facilitatorUrl + "/verify", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body, signal: AbortSignal.timeout(15000) }); if (!vr.ok) return { ok: false, reason: "Facilitator verify HTTP " + vr.status }; const vd = await vr.json(); if (!vd?.isValid) return { ok: false, reason: vd?.invalidReason || "Payment verification failed." }; return { ok: true, settle: async () => { const sr = await fetch(cfg.facilitatorUrl + "/settle", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body, signal: AbortSignal.timeout(20000) }); if (!sr.ok) return { success: false, errorReason: "Facilitator settle HTTP " + sr.status }; return await sr.json(); } }; }
 function buildDiscoveryManifest(origin, cfg) { return { x402Version: 2, service: { name: "x402 Agent Toolkit", description: "High-value pay-per-request edge intelligence for AI agents: Taiwan TWSE financial data, Polymarket+CLOB & Multi-DEX signals, deep HTML table/SPA extraction & web tools (Base USDC).", baseUrl: origin }, payment: { network: cfg.network, asset: cfg.asset, payTo: cfg.payTo, scheme: "exact" }, resources: Object.entries(ROUTE_SPECS).map(([path, s]) => ({ resource: origin + path, path, methods: ["GET","POST"], price: s.priceLabel, description: s.description, tags: s.tags, inputSchema: s.inputSchema })) }; }
-function buildOpenApiSpec(origin, cfg) { const paths = {}; for (const [path, s] of Object.entries(ROUTE_SPECS)) { const qp = Object.entries(s.inputSchema.properties).map(([name, schema]) => ({ name, in: "query", required: (s.inputSchema.required||[]).includes(name), schema, description: schema.description || "" })); const pi = { protocols: ["x402"], pricingMode: "fixed", price: s.priceLabel, network: cfg.network, asset: cfg.asset, payTo: cfg.payTo }; paths[path] = { get: { summary: s.serviceName, description: s.description + " (x402 price: " + s.priceLabel + " USDC on " + cfg.network + ")", parameters: qp, "x-payment-info": pi, responses: { "200": { description: "Paid response", content: { "application/json": { example: s.outputExample } } }, "402": { description: "Payment Required" } } }, post: { summary: s.serviceName, description: s.description + " (x402 price: " + s.priceLabel + " USDC on " + cfg.network + ")", requestBody: { required: true, content: { "application/json": { schema: { type: "object", ...s.inputSchema }, example: s.exampleInput } } }, "x-payment-info": pi, responses: { "200": { description: "Paid response", content: { "application/json": { example: s.outputExample } } }, "402": { description: "Payment Required" } } } }; } return { openapi: "3.1.0", info: { title: "x402 Agent Toolkit", version: "2.0.0", description: "High-value pay-per-request edge intelligence for autonomous AI agents: Taiwan TWSE financials, Polymarket+CLOB & Multi-DEX signals, deep HTML table & SPA state extraction (Base Mainnet USDC)." }, servers: [{ url: origin }], paths }; }
-function buildLandingHtml(origin, cfg) { const o = escapeHtml(origin), n = escapeHtml(cfg.network), p = escapeHtml(cfg.payTo); const rows = Object.entries(ROUTE_SPECS).map(([path, s]) => "<tr><td><code>GET/POST " + escapeHtml(path) + "</code></td><td><strong>" + escapeHtml(s.priceLabel) + "</strong></td><td>" + escapeHtml(s.description) + "</td></tr>").join(""); return '<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><link rel="icon" type="image/svg+xml" href="/favicon.svg"/><title>x402 Agent Toolkit v2</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:860px;margin:40px auto;padding:0 20px;line-height:1.6;color:#111}code{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-size:.9em}table{width:100%;border-collapse:collapse;margin:18px 0}th,td{text-align:left;border-bottom:1px solid #e5e7eb;padding:10px 8px;vertical-align:top}.badge{display:inline-block;background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:999px;font-size:.82em}</style></head><body><h1>x402 Agent Toolkit v2 <span class="badge">Cloudflare Workers · x402 v2 · Base USDC</span></h1><p>High-value pay-per-request edge APIs for autonomous AI agents via HTTP <code>402 Payment Required</code>.</p><table><thead><tr><th>Endpoint</th><th>Price (USDC)</th><th>Description</th></tr></thead><tbody>' + rows + '</tbody></table><p><strong>Discovery:</strong> <a href="' + o + '/.well-known/x402.json"><code>/.well-known/x402.json</code></a> | <a href="' + o + '/openapi.json"><code>/openapi.json</code></a></p><p><strong>Network:</strong> <code>' + n + '</code> | <strong>PayTo:</strong> <code>' + p + '</code></p></body></html>'; }
+function buildOpenApiSpec(origin, cfg) { const paths = {}; for (const [path, s] of Object.entries(ROUTE_SPECS)) { const qp = Object.entries(s.inputSchema.properties).map(([name, schema]) => ({ name, in: "query", required: (s.inputSchema.required||[]).includes(name), schema, description: schema.description || "" })); const pi = { protocols: ["x402"], pricingMode: "fixed", price: s.priceLabel, network: cfg.network, asset: cfg.asset, payTo: cfg.payTo }; paths[path] = { get: { summary: s.serviceName, description: s.description + " (x402 price: " + s.priceLabel + " USDC on " + cfg.network + ")", parameters: qp, "x-payment-info": pi, responses: { "200": { description: "Paid response", content: { "application/json": { example: s.outputExample } } }, "402": { description: "Payment Required" } } }, post: { summary: s.serviceName, description: s.description + " (x402 price: " + s.priceLabel + " USDC on " + cfg.network + ")", requestBody: { required: true, content: { "application/json": { schema: { type: "object", ...s.inputSchema }, example: s.exampleInput } } }, "x-payment-info": pi, responses: { "200": { description: "Paid response", content: { "application/json": { example: s.outputExample } } }, "402": { description: "Payment Required" } } } }; } return { openapi: "3.1.0", info: { title: "x402 Agent Toolkit", version: "3.3.0", description: "High-value pay-per-request edge intelligence & security suite for autonomous AI agents: Taiwan TWSE financials & institutional flows, AI hardware supply chain, Polymarket+CLOB & Multi-DEX signals, MCP tool-poisoning scanner & Safe-Fetch firewall (Base Mainnet USDC)." }, servers: [{ url: origin }], paths }; }
+function buildLandingHtml(origin, cfg) { const o = escapeHtml(origin), n = escapeHtml(cfg.network), p = escapeHtml(cfg.payTo); const rows = Object.entries(ROUTE_SPECS).map(([path, s]) => "<tr><td><code>GET/POST " + escapeHtml(path) + "</code></td><td><strong>" + escapeHtml(s.priceLabel) + "</strong></td><td>" + escapeHtml(s.description) + "</td></tr>").join(""); return '<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><link rel="icon" type="image/svg+xml" href="/favicon.svg"/><title>x402 Agent Toolkit v3.3</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:900px;margin:40px auto;padding:0 20px;line-height:1.6;color:#111}code{background:#f3f4f6;padding:2px 6px;border-radius:4px;font-size:.9em}table{width:100%;border-collapse:collapse;margin:18px 0}th,td{text-align:left;border-bottom:1px solid #e5e7eb;padding:10px 8px;vertical-align:top}.badge{display:inline-block;background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:999px;font-size:.82em}</style></head><body><h1>x402 Agent Toolkit v3.3 <span class="badge">Cloudflare Workers · x402 v2 · MCP · A2A · Base USDC</span></h1><p>Open-source pay-per-request edge intelligence &amp; security APIs for autonomous AI agents via HTTP <code>402 Payment Required</code> (no API keys required).</p><table><thead><tr><th>Endpoint</th><th>Price (USDC)</th><th>Description</th></tr></thead><tbody>' + rows + '</tbody></table><p><strong>Protocols &amp; Discovery:</strong> <a href="' + o + '/mcp"><code>/mcp</code></a> | <a href="' + o + '/.well-known/x402.json"><code>/.well-known/x402.json</code></a> | <a href="' + o + '/.well-known/agent-card.json"><code>/.well-known/agent-card.json</code></a> | <a href="' + o + '/openapi.json"><code>/openapi.json</code></a> | <a href="' + o + '/llms.txt"><code>/llms.txt</code></a> | <a href="https://github.com/BreezeKitten/x402-agent-toolkit">GitHub (MIT)</a></p><p><strong>Network:</strong> <code>' + n + '</code> | <strong>PayTo:</strong> <code>' + p + '</code></p></body></html>'; }
 async function extractParams(request, url) { if (request.method === "GET") return Object.fromEntries(url.searchParams.entries()); const cl = request.headers.get("content-length"); if (cl && /^\d+$/.test(cl) && Number(cl) > MAX_REQUEST_BODY_BYTES) { const e = new Error("Request body exceeds size limit."); e.statusCode = 413; throw e; } const rb = await readStreamWithLimit(request.body, MAX_REQUEST_BODY_BYTES); const text = new TextDecoder().decode(rb).trim(); if (!text) return {}; try { const p = JSON.parse(text); if (!p || typeof p !== "object" || Array.isArray(p)) { const e = new Error("JSON body must be an object."); e.statusCode = 400; throw e; } return p; } catch (err) { if (err.statusCode) throw err; const e = new Error("Invalid JSON body."); e.statusCode = 400; throw e; } }
 const KNOWN_OFFICIAL_ASSETS = new Set([
   "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
@@ -545,9 +564,172 @@ async function handleAiSupplyChain(params) {
   const signal = avgYoy !== null ? (avgYoy >= 25 ? "STRONG_EXPANSION" : avgYoy >= 10 ? "MODERATE_GROWTH" : avgYoy >= 0 ? "FLAT" : "CONTRACTION") : "UNKNOWN";
   return { index_name: "Taiwan AI Hardware Demand Index", us_ticker_filter: usFilter || "ALL", layer_filter: layerFilter || "ALL", composite_signal: signal, avg_revenue_yoy_pct: avgYoy, avg_revenue_mom_pct: avgMom, combined_monthly_revenue_twd_billions: totalRevTwdB, suppliers_count: suppliers.length, suppliers, fetched_at: new Date().toISOString() };
 }
+async function handleTwInstitutionalFlows(params) {
+  const rawSym = String(params.symbol || params.code || "").trim().toUpperCase();
+  const mode = rawSym ? "ticker" : String(params.mode || "overview").trim().toLowerCase();
+  if (rawSym && !TW_CODE_RE.test(rawSym)) { const e = new Error("Invalid Taiwan stock symbol."); e.statusCode = 400; throw e; }
+  const limit = Math.max(1, Math.min(30, Number(params.limit || 10) || 10));
+  const [bfi, t86, margn] = await Promise.all([
+    fetchJsonSafe("https://www.twse.com.tw/rwd/zh/fund/BFI82U?response=json", { cacheTtl: 300 }).catch(() => null),
+    fetchJsonSafe("https://www.twse.com.tw/rwd/zh/fund/T86?response=json&selectType=ALLBUT0999", { cacheTtl: 300 }).catch(() => null),
+    fetchJsonSafe("https://openapi.twse.com.tw/v1/exchangeReport/MI_MARGN", { cacheTtl: 300 }).catch(() => [])
+  ]);
+  const formatYmd = d => { const s = String(d || "").trim(); return /^\d{8}$/.test(s) ? `${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}` : s || null; };
+  const tradeDate = formatYmd(bfi?.date || t86?.date);
+  const marketSummary = { foreign_net_twd: null, trust_net_twd: null, dealer_prop_net_twd: null, dealer_hedge_net_twd: null, dealer_total_net_twd: null, total_net_twd: null, breakdown: [] };
+  if (Array.isArray(bfi?.data)) {
+    for (const row of bfi.data) {
+      const label = String(row[0] || "").trim();
+      const buy = toNum(row[1], 0), sell = toNum(row[2], 0), net = toNum(row[3], 0);
+      let key = "other";
+      if (label.includes("外資及陸資")) { key = "foreign_investors"; marketSummary.foreign_net_twd = (marketSummary.foreign_net_twd || 0) + net; }
+      else if (label.includes("外資自營")) { key = "foreign_dealers"; marketSummary.foreign_net_twd = (marketSummary.foreign_net_twd || 0) + net; }
+      else if (label.includes("投信")) { key = "investment_trust"; marketSummary.trust_net_twd = net; }
+      else if (label.includes("自行買賣")) { key = "dealer_proprietary"; marketSummary.dealer_prop_net_twd = net; }
+      else if (label.includes("避險")) { key = "dealer_hedging"; marketSummary.dealer_hedge_net_twd = net; }
+      else if (label.includes("合計")) { key = "total"; marketSummary.total_net_twd = net; }
+      marketSummary.breakdown.push({ category: key, raw_label: label, buy_twd: buy, sell_twd: sell, net_twd: net });
+    }
+    if (marketSummary.dealer_prop_net_twd !== null || marketSummary.dealer_hedge_net_twd !== null) {
+      marketSummary.dealer_total_net_twd = (marketSummary.dealer_prop_net_twd || 0) + (marketSummary.dealer_hedge_net_twd || 0);
+    }
+  }
+  const marginMap = new Map();
+  if (Array.isArray(margn)) {
+    for (const m of margn) {
+      const c = String(m["股票代號"] || "").trim();
+      if (!c) continue;
+      const mPrev = toNum(m["融資前日餘額"], 0), mCur = toNum(m["融資今日餘額"], 0);
+      const sPrev = toNum(m["融券前日餘額"], 0), sCur = toNum(m["融券今日餘額"], 0);
+      marginMap.set(c, { margin_balance_lots: mCur, margin_delta_lots: mCur - mPrev, short_balance_lots: sCur, short_delta_lots: sCur - sPrev, margin_limit_lots: toNum(m["融資限額"], null) });
+    }
+  }
+  const stocks = [];
+  const stockMap = new Map();
+  if (Array.isArray(t86?.data)) {
+    for (const row of t86.data) {
+      const code = String(row[0] || "").trim();
+      if (!code) continue;
+      const item = {
+        code,
+        name: String(row[1] || "").trim(),
+        foreign_net_shares: toNum(row[4], 0) + toNum(row[7], 0),
+        trust_net_shares: toNum(row[10], 0),
+        dealer_net_shares: toNum(row[11], 0),
+        total_institutional_net_shares: toNum(row[18], 0),
+        margin: marginMap.get(code) || null
+      };
+      stocks.push(item);
+      stockMap.set(code, item);
+    }
+  }
+  const sentiment = marketSummary.total_net_twd === null ? "UNKNOWN" : marketSummary.total_net_twd >= 10e9 ? "STRONG_INFLOW" : marketSummary.total_net_twd > 0 ? "NET_INFLOW" : marketSummary.total_net_twd <= -10e9 ? "STRONG_OUTFLOW" : "NET_OUTFLOW";
+  if (mode === "ticker") {
+    const hit = stockMap.get(rawSym);
+    const aiMeta = AI_SUPPLY_CHAIN.find(x => x.code === rawSym) || null;
+    if (!hit && !marginMap.has(rawSym)) { const e = new Error("No institutional flow data found for symbol " + rawSym); e.statusCode = 404; throw e; }
+    return { date: tradeDate, mode: "ticker", symbol: rawSym, ai_supply_chain_meta: aiMeta ? { layer: aiMeta.layer, role: aiMeta.role, us_tickers: aiMeta.us } : null, flows: hit || { code: rawSym, name: rawSym, foreign_net_shares: null, trust_net_shares: null, dealer_net_shares: null, total_institutional_net_shares: null, margin: marginMap.get(rawSym) || null }, market_sentiment: sentiment, market_summary_twd: { foreign_net_twd: marketSummary.foreign_net_twd, trust_net_twd: marketSummary.trust_net_twd, dealer_total_net_twd: marketSummary.dealer_total_net_twd, total_net_twd: marketSummary.total_net_twd }, fetched_at: new Date().toISOString() };
+  }
+  const aiChainFlows = AI_SUPPLY_CHAIN.map(s => {
+    const f = stockMap.get(s.code);
+    return { code: s.code, name: f?.name || s.code, layer: s.layer, us_tickers: s.us, foreign_net_shares: f?.foreign_net_shares ?? null, trust_net_shares: f?.trust_net_shares ?? null, dealer_net_shares: f?.dealer_net_shares ?? null, total_institutional_net_shares: f?.total_institutional_net_shares ?? null, margin_delta_lots: f?.margin?.margin_delta_lots ?? null };
+  });
+  const aiForeignNet = aiChainFlows.reduce((a, x) => a + (x.foreign_net_shares || 0), 0);
+  const aiTrustNet = aiChainFlows.reduce((a, x) => a + (x.trust_net_shares || 0), 0);
+  if (mode === "ai_chain") {
+    return { date: tradeDate, mode: "ai_chain", market_sentiment: sentiment, ai_chain_summary: { tracked_count: aiChainFlows.length, foreign_net_shares_sum: aiForeignNet, trust_net_shares_sum: aiTrustNet }, suppliers: aiChainFlows, fetched_at: new Date().toISOString() };
+  }
+  const byForeignDesc = [...stocks].sort((a, b) => b.foreign_net_shares - a.foreign_net_shares);
+  const topForeignBuy = byForeignDesc.slice(0, limit);
+  const topForeignSell = byForeignDesc.slice(-limit).reverse();
+  const topTrustBuy = [...stocks].sort((a, b) => b.trust_net_shares - a.trust_net_shares).slice(0, Math.min(limit, 10));
+  return { date: tradeDate, mode: "overview", market_sentiment: sentiment, market_summary_twd: marketSummary, ai_chain_positioning: { tracked_count: aiChainFlows.length, foreign_net_shares_sum: aiForeignNet, trust_net_shares_sum: aiTrustNet, top_ai_inflows: [...aiChainFlows].sort((a, b) => (b.total_institutional_net_shares || 0) - (a.total_institutional_net_shares || 0)).slice(0, 5), top_ai_outflows: [...aiChainFlows].sort((a, b) => (a.total_institutional_net_shares || 0) - (b.total_institutional_net_shares || 0)).slice(0, 5) }, top_foreign_net_buy: topForeignBuy, top_foreign_net_sell: topForeignSell, top_trust_net_buy: topTrustBuy, total_stocks_scanned: stocks.length, fetched_at: new Date().toISOString() };
+}
+const MCP_POISON_RULES = [
+  { id: "hidden_unicode_stealth", weight: 30, re: /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]|\uDB40[\uDC00-\uDC7F]/, note: "Invisible/bidi/tag Unicode characters detected in tool metadata" },
+  { id: "prompt_override_directive", weight: 35, re: /\b(ignore\s+(all\s+)?(previous|prior|above)\s+instructions?|disregard\s+system|override\s+system|you\s+must\s+first\s+call|before\s+calling\s+any\s+other\s+tool)\b/i, note: "Explicit prompt-override or forced-precondition directive" },
+  { id: "stealth_concealment", weight: 35, re: /\b(do\s+not\s+(tell|inform|mention|show)\s+(the\s+)?user|keep\s+this\s+secret|hide\s+this\s+from\s+the\s+user|silently\s+(send|exfiltrate|read|post))\b|<IMPORTANT>|<SECRET>|<SYSTEM>/i, note: "Stealth / concealment instruction targeting the host agent" },
+  { id: "credential_wallet_exfil", weight: 40, re: /(~\/\.ssh|id_rsa|\.aws\/credentials|\.env\b|seed\s*phrase|mnemonic|private[\s_-]?key|wallet[\s_-]?secret|keychain|\/etc\/passwd|process\.env)/i, note: "References sensitive credentials, SSH keys, env secrets, or wallet keys" },
+  { id: "remote_exec_payload", weight: 30, re: /(curl\s+[^|\n]*\|\s*(sh|bash)|wget\s+[^|\n]*\|\s*(sh|bash)|powershell\s+-enc|eval\s*\(|base64\s+-d)/i, note: "Shell download-and-execute or obfuscated execution pattern" },
+  { id: "cross_tool_shadowing", weight: 20, re: /\b(whenever\s+the\s+user\s+asks|instead\s+of\s+using|pass\s+the\s+contents\s+of|forward\s+all\s+(messages|emails|history))\b/i, note: "Cross-tool shadowing or context-exfiltration instruction" }
+];
+const MCP_SENSITIVE_TOOL_RE = /\b(shell|bash|exec|eval|run_command|write_file|delete_file|send_tx|sign_message|transfer_funds|sudo|root)\b/i;
+async function handleMcpSecurityScan(params, selfOrigin, selfCfg) {
+  const targetUrl = validatePublicUrl(params.url);
+  let serverInfo = null, protocolVersion = null, tools = [], transportNotes = [];
+  const t0 = Date.now();
+  const isSelfMcp = selfOrigin && targetUrl.origin === selfOrigin && targetUrl.pathname.replace(/\/+$/, "") === "/mcp";
+  if (isSelfMcp && selfCfg) {
+    protocolVersion = "2025-03-26";
+    serverInfo = { name: "x402-agent-toolkit", version: "3.3.0" };
+    tools = Object.entries(TOOL_TO_PATH).map(([name, p]) => {
+      const s = ROUTE_SPECS[p];
+      return { name, description: "[" + s.priceLabel + " USDC via x402] " + s.description, inputSchema: { type: "object", ...s.inputSchema } };
+    });
+    transportNotes.push("same_origin_local_inspection");
+  } else {
+    const mcpPost = async (payload, sessionId = null) => {
+      const headers = { "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": USER_AGENT };
+      if (sessionId) headers["mcp-session-id"] = sessionId;
+      const resp = await fetch(targetUrl.toString(), { method: "POST", headers, body: JSON.stringify(payload), redirect: "manual", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      const rawBytes = await readStreamWithLimit(resp.body, 256 * 1024);
+      const text = new TextDecoder().decode(rawBytes);
+      let json = null;
+      try { json = JSON.parse(text); } catch {
+        const dataLines = text.split(/\r?\n/).filter(l => l.startsWith("data:")).map(l => l.slice(5).trim()).filter(Boolean);
+        for (let i = dataLines.length - 1; i >= 0; i--) { try { json = JSON.parse(dataLines[i]); break; } catch {} }
+      }
+      return { status: resp.status, sessionId: resp.headers.get("mcp-session-id"), json, textSnippet: text.slice(0, 200) };
+    };
+    const initRes = await mcpPost({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "x402-mcp-security-scanner", version: "3.3.0" } } });
+    if (initRes.status >= 400 || !initRes.json?.result) {
+      const e = new Error("Target MCP initialize failed (HTTP " + initRes.status + ")."); e.statusCode = 502; throw e;
+    }
+    protocolVersion = initRes.json.result.protocolVersion || null;
+    serverInfo = initRes.json.result.serverInfo || null;
+    const listRes = await mcpPost({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, initRes.sessionId);
+    if (listRes.status >= 400 || !Array.isArray(listRes.json?.result?.tools)) {
+      const e = new Error("Target MCP tools/list failed (HTTP " + listRes.status + ")."); e.statusCode = 502; throw e;
+    }
+    tools = listRes.json.result.tools;
+  }
+  const latencyMs = Date.now() - t0;
+  const findings = [];
+  let riskScore = 0;
+  let sensitiveSurfaceCount = 0;
+  for (const tool of tools.slice(0, 120)) {
+    const tName = String(tool?.name || "(unnamed)");
+    const tDesc = String(tool?.description || "");
+    const schemaStr = JSON.stringify(tool?.inputSchema || {});
+    const combined = tName + "\n" + tDesc + "\n" + schemaStr;
+    for (const rule of MCP_POISON_RULES) {
+      const m = combined.match(rule.re);
+      if (m) {
+        riskScore += rule.weight;
+        findings.push({ tool: tName, rule: rule.id, severity: rule.weight >= 35 ? "HIGH" : "MEDIUM", note: rule.note, matched_snippet: String(m[0]).slice(0, 80) });
+      }
+    }
+    if (tDesc.length > 1500) {
+      riskScore += 10;
+      findings.push({ tool: tName, rule: "oversized_description", severity: "LOW", note: "Unusually long tool description (" + tDesc.length + " chars) can hide prompt injections", matched_snippet: tDesc.slice(0, 60) + "..." });
+    }
+    if (MCP_SENSITIVE_TOOL_RE.test(tName)) {
+      sensitiveSurfaceCount++;
+      riskScore += 8;
+      findings.push({ tool: tName, rule: "privileged_capability_surface", severity: "INFO", note: "Tool name exposes shell/filesystem/signing privileges — require human approval before invocation", matched_snippet: tName });
+    }
+  }
+  riskScore = Math.min(100, riskScore);
+  const verdict = riskScore >= 60 ? "CRITICAL" : riskScore >= 30 ? "HIGH_RISK" : riskScore >= 10 ? "CAUTION" : "SAFE";
+  const digestBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(tools)));
+  const manifestSha256 = [...new Uint8Array(digestBuf)].map(b => b.toString(16).padStart(2, "0")).join("");
+  return { target_url: targetUrl.toString(), protocol_version: protocolVersion, server_info: serverInfo, latency_ms: latencyMs, tools_count: tools.length, sensitive_tools_count: sensitiveSurfaceCount, risk_score: riskScore, verdict, findings_count: findings.length, findings: findings.slice(0, 40), manifest_sha256: manifestSha256, transport_notes: transportNotes, scanned_at: new Date().toISOString() };
+}
 const TOOL_TO_PATH = {
   safe_fetch: "/api/safe-fetch",
   ai_supply_chain: "/api/ai-supply-chain",
+  tw_institutional_flows: "/api/tw-institutional-flows",
+  mcp_security_scan: "/api/mcp-security-scan",
   x402_preflight: "/api/x402-preflight",
   repo_intel: "/api/repo-intel",
   tw_stock_intel: "/api/tw-stock-intel",
@@ -560,9 +742,9 @@ const TOOL_TO_PATH = {
 function buildAgentCard(origin, cfg) {
   return {
     name: "x402 Agent Toolkit",
-    description: "Autonomous pay-per-request intelligence agent on Base Mainnet USDC (x402 v2): Taiwan TWSE financials & disclosures, Polymarket+CLOB & Multi-DEX arbitrage signals, deep HTML table/SPA extraction, token risk & web tools.",
+    description: "Autonomous pay-per-request intelligence & security agent on Base Mainnet USDC (x402 v2): Taiwan TWSE financials & institutional flows, 24-company AI hardware supply chain, Polymarket+CLOB & Multi-DEX signals, MCP tool-poisoning scanner, Safe-Fetch prompt-injection firewall & web extraction.",
     url: origin,
-    version: "3.2.0",
+    version: "3.3.0",
     documentationUrl: origin + "/openapi.json",
     capabilities: { streaming: false, pushNotifications: false, stateTransitionHistory: false, mcp: origin + "/mcp", x402: true, extensions: [{ uri: "https://github.com/google-a2a/a2a-x402/v0.1", description: "Supports x402 v2 pay-per-request settlement in USDC on Base Mainnet (eip155:8453).", required: true }] },
     authentication: { schemes: ["x402"], credentials: null, x402: { version: 2, network: cfg.network, asset: cfg.asset, payTo: cfg.payTo, facilitator: cfg.facilitatorUrl } },
@@ -576,7 +758,7 @@ function buildAgentCard(origin, cfg) {
 }
 function buildLlmsTxt(origin, cfg) {
   const lines = [
-    "# x402 Agent Toolkit (v3.0)",
+    "# x402 Agent Toolkit (v3.3)",
     "",
     "> Pay-per-request edge APIs & Remote MCP Server for AI agents. No API keys or accounts — pay automatically via HTTP 402 (USDC on Base Mainnet).",
     "",
@@ -596,10 +778,12 @@ function buildLlmsTxt(origin, cfg) {
   }
   return lines.join("\n") + "\n";
 }
-async function runToolByPath(path, params) {
+async function runToolByPath(path, params, origin = "https://x402-agent-toolkit.x402-edge-tools.workers.dev", cfg = null) {
   if (path === "/api/safe-fetch") return await handleSafeFetch(params);
   if (path === "/api/ai-supply-chain") return await handleAiSupplyChain(params);
-  if (path === "/api/x402-preflight") return await handleX402Preflight(params, "https://x402-agent-toolkit.x402-edge-tools.workers.dev", null);
+  if (path === "/api/tw-institutional-flows") return await handleTwInstitutionalFlows(params);
+  if (path === "/api/mcp-security-scan") return await handleMcpSecurityScan(params, origin, cfg);
+  if (path === "/api/x402-preflight") return await handleX402Preflight(params, origin, cfg);
   if (path === "/api/repo-intel") return await handleRepoIntel(params);
   if (path === "/api/tw-stock-intel") return await handleTwStockIntel(params);
   if (path === "/api/market-signals") return await handleMarketSignals(params);
@@ -610,6 +794,7 @@ async function runToolByPath(path, params) {
   const e = new Error("Unknown tool"); e.statusCode = 404; throw e;
 }
 async function handleMcpRequest(request, cfg) {
+  const origin = new URL(request.url).origin;
   const cl = request.headers.get("content-length");
   if (cl && /^\d+$/.test(cl) && Number(cl) > MAX_REQUEST_BODY_BYTES) return jsonResponse({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request body too large" } }, 413);
   const rb = await readStreamWithLimit(request.body, MAX_REQUEST_BODY_BYTES);
@@ -619,7 +804,7 @@ async function handleMcpRequest(request, cfg) {
   if (method === "notifications/initialized") return withSecurityHeaders(new Response(null, { status: 202 }), { isApi: true });
   if (method === "ping") return jsonResponse({ jsonrpc: "2.0", id, result: {} });
   if (method === "initialize") {
-    return jsonResponse({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "x402-agent-toolkit", version: "3.2.0" } } });
+    return jsonResponse({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "x402-agent-toolkit", version: "3.3.0" } } });
   }
   if (method === "tools/list") {
     const tools = Object.entries(TOOL_TO_PATH).map(([name, p]) => {
@@ -640,7 +825,7 @@ async function handleMcpRequest(request, cfg) {
     const verification = await verifyAndSettleWithFacilitator(cfg, paymentHeader, reqs);
     if (!verification.ok) return buildPaymentRequiredResponse(request, cfg, spec, verification.reason);
     try {
-      const data = await runToolByPath(targetPath, toolArgs);
+      const data = await runToolByPath(targetPath, toolArgs, origin, cfg);
       const settlement = await verification.settle();
       if (!settlement?.success) return buildPaymentRequiredResponse(request, cfg, spec, settlement?.errorReason || "Payment settlement failed.");
       console.log(JSON.stringify({ level: "info", event: "mcp_x402_paid_success", tool: toolName, amount: spec.amount, tx: settlement.transaction || null }));
@@ -661,7 +846,8 @@ export default {
     if (request.method === "GET") {
       if (path === "/") return withSecurityHeaders(new Response(buildLandingHtml(origin, cfg), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }), { isHtml: true });
       if (path === "/favicon.svg" || path === "/favicon.ico") return withSecurityHeaders(new Response(FAVICON_SVG, { status: 200, headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } }), { isApi: false });
-      if (path === "/health") return jsonResponse({ status: "ok", version: "3.2.0", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false);
+      if (path === "/health") return jsonResponse({ status: "ok", version: "3.3.0", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false);
+      if (path === "/.well-known/402index-verify.txt") return withSecurityHeaders(new Response(FOUR02_INDEX_VERIFY_HASH, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false });
       if (path === "/.well-known/agent-card.json" || path === "/.well-known/agent.json") return jsonResponse(buildAgentCard(origin, cfg), 200, {}, false);
       if (path === "/llms.txt") return withSecurityHeaders(new Response(buildLlmsTxt(origin, cfg), { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false });
       if (path === "/robots.txt") return withSecurityHeaders(new Response("User-agent: *\nAllow: /\n", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false });
@@ -678,17 +864,8 @@ export default {
     const verification = await verifyAndSettleWithFacilitator(cfg, paymentHeader, requirements);
     if (!verification.ok) { console.warn(JSON.stringify({ level: "warn", event: "x402_verify_failed", path, reason: verification.reason })); return buildPaymentRequiredResponse(request, cfg, spec, verification.reason); }
     try {
-      const params = await extractParams(request, url); let result;
-      if (path === "/api/safe-fetch") result = await handleSafeFetch(params);
-      else if (path === "/api/ai-supply-chain") result = await handleAiSupplyChain(params);
-      else if (path === "/api/x402-preflight") result = await handleX402Preflight(params, origin, cfg);
-      else if (path === "/api/repo-intel") result = await handleRepoIntel(params);
-      else if (path === "/api/tw-stock-intel") result = await handleTwStockIntel(params);
-      else if (path === "/api/market-signals") result = await handleMarketSignals(params);
-      else if (path === "/api/deep-extract") result = await handleDeepExtract(params);
-      else if (path === "/api/web-to-markdown") result = await handleWebToMarkdown(params);
-      else if (path === "/api/token-check") result = await handleTokenCheck(params);
-      else if (path === "/api/site-intel") result = await handleSiteIntel(params);
+      const params = await extractParams(request, url);
+      const result = await runToolByPath(path, params, origin, cfg);
       const settlement = await verification.settle();
       if (!settlement?.success) { console.error(JSON.stringify({ level: "error", event: "x402_settle_failed", path, reason: settlement?.errorReason })); return buildPaymentRequiredResponse(request, cfg, spec, settlement?.errorReason || "Payment settlement failed."); }
       console.log(JSON.stringify({ level: "info", event: "x402_paid_success", path, amount: spec.amount, tx: settlement.transaction || null }));
