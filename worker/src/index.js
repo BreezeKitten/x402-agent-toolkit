@@ -843,21 +843,24 @@ export default {
     if (request.method === "OPTIONS") return withSecurityHeaders(new Response(null, { status: 204, headers: { "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE, X-PAYMENT", "Access-Control-Max-Age": "86400" } }), { isApi: true });
     let cfg; try { cfg = getConfig(env); } catch (err) { console.error(JSON.stringify({ level: "error", event: "config_error", message: String(err.message) })); return jsonResponse({ error: "Server misconfiguration" }, 500); }
     const url = new URL(request.url), origin = url.origin, path = url.pathname.replace(/\/+$/, "") || "/";
-    if (request.method === "GET") {
-      if (path === "/") return withSecurityHeaders(new Response(buildLandingHtml(origin, cfg), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }), { isHtml: true });
-      if (path === "/favicon.svg" || path === "/favicon.ico") return withSecurityHeaders(new Response(FAVICON_SVG, { status: 200, headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } }), { isApi: false });
-      if (path === "/health") return jsonResponse({ status: "ok", version: "3.3.0", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false);
-      if (path === "/.well-known/402index-verify.txt") return withSecurityHeaders(new Response(FOUR02_INDEX_VERIFY_HASH, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false });
-      if (path === "/.well-known/agent-card.json" || path === "/.well-known/agent.json") return jsonResponse(buildAgentCard(origin, cfg), 200, {}, false);
-      if (path === "/llms.txt") return withSecurityHeaders(new Response(buildLlmsTxt(origin, cfg), { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false });
-      if (path === "/robots.txt") return withSecurityHeaders(new Response("User-agent: *\nAllow: /\n", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false });
-      if (path === "/.well-known/x402" || path === "/.well-known/x402.json") return jsonResponse(buildDiscoveryManifest(origin, cfg), 200, {}, false);
-      if (path === "/discovery/resources") { const m = buildDiscoveryManifest(origin, cfg); return jsonResponse({ x402Version: 2, items: m.resources }, 200, {}, false); }
-      if (path === "/openapi.json") return jsonResponse(buildOpenApiSpec(origin, cfg), 200, {}, false);
+    const isHead = request.method === "HEAD";
+    const maybeHead = resp => isHead ? new Response(null, { status: resp.status, statusText: resp.statusText, headers: resp.headers }) : resp;
+    if (request.method === "GET" || isHead) {
+      if (path === "/") return maybeHead(withSecurityHeaders(new Response(buildLandingHtml(origin, cfg), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }), { isHtml: true }));
+      if (path === "/favicon.svg" || path === "/favicon.ico") return maybeHead(withSecurityHeaders(new Response(FAVICON_SVG, { status: 200, headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } }), { isApi: false }));
+      if (path === "/health") return maybeHead(jsonResponse({ status: "ok", version: "3.3.1", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false));
+      if (path === "/.well-known/402index-verify.txt") return maybeHead(withSecurityHeaders(new Response(FOUR02_INDEX_VERIFY_HASH, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false }));
+      if (path === "/.well-known/agent-card.json" || path === "/.well-known/agent.json") return maybeHead(jsonResponse(buildAgentCard(origin, cfg), 200, {}, false));
+      if (path === "/llms.txt") return maybeHead(withSecurityHeaders(new Response(buildLlmsTxt(origin, cfg), { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false }));
+      if (path === "/robots.txt") return maybeHead(withSecurityHeaders(new Response("User-agent: *\nAllow: /\n", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false }));
+      if (path === "/.well-known/x402" || path === "/.well-known/x402.json") return maybeHead(jsonResponse(buildDiscoveryManifest(origin, cfg), 200, {}, false));
+      if (path === "/discovery/resources") { const m = buildDiscoveryManifest(origin, cfg); return maybeHead(jsonResponse({ x402Version: 2, items: m.resources }, 200, {}, false)); }
+      if (path === "/openapi.json") return maybeHead(jsonResponse(buildOpenApiSpec(origin, cfg), 200, {}, false));
     }
     if (path === "/mcp" && request.method === "POST") return await handleMcpRequest(request, cfg);
-    if (path === "/mcp" && request.method === "GET") return jsonResponse({ protocol: "mcp-streamable-http", version: "2025-03-26", server: "x402-agent-toolkit", hint: "Send JSON-RPC 2.0 POST requests (initialize, tools/list free; tools/call via x402)." }, 200, {}, false);
-    const spec = ROUTE_SPECS[path]; if (!spec || (request.method !== "GET" && request.method !== "POST")) return jsonResponse({ error: "Not found" }, 404);
+    if (path === "/mcp" && (request.method === "GET" || isHead)) return maybeHead(jsonResponse({ protocol: "mcp-streamable-http", version: "2025-03-26", server: "x402-agent-toolkit", hint: "Send JSON-RPC 2.0 POST requests (initialize, tools/list free; tools/call via x402)." }, 200, {}, false));
+    const spec = ROUTE_SPECS[path]; if (!spec || (request.method !== "GET" && request.method !== "POST" && !isHead)) return jsonResponse({ error: "Not found" }, 404);
+    if (isHead) return maybeHead(buildPaymentRequiredResponse(request, cfg, spec, "Payment required"));
     const paymentHeader = request.headers.get("payment-signature") || request.headers.get("x-payment");
     if (!paymentHeader) return buildPaymentRequiredResponse(request, cfg, spec, "Payment required");
     const requirements = buildPaymentRequirements(cfg, spec);
