@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.BreezeKitten/x402-agent-toolkit",
+  "title": "x402 Agent Toolkit — Quant Arb, TWSE & Agent Security",
+  "description": "14 Base USDC x402 MCP tools: funding & prediction arb, TWSE AI supply chain, Safe-Fetch & MCP audit.",
+  "version": "3.4.0",
+  "websiteUrl": "https://x402-agent-toolkit.x402-edge-tools.workers.dev",
+  "repository": {
+    "url": "https://github.com/BreezeKitten/x402-agent-toolkit",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://x402-agent-toolkit.x402-edge-tools.workers.dev/mcp"
+    }
+  ]
+}

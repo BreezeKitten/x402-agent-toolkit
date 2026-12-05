@@ -117,6 +117,24 @@ const ROUTE_SPECS = {
     inputSchema: { properties: { url: { type: "string", description: "Public Streamable HTTP MCP endpoint URL to audit (e.g. https://example.com/mcp)." } }, required: ["url"] },
     outputExample: { target_url: "https://example.com/mcp", server_name: "example-mcp", tools_count: 10, risk_score: 0, verdict: "SAFE", findings: [], manifest_sha256: "abc..." }
   },
+  "/api/funding-arb": {
+    amount: "5000", priceLabel: "$0.005",
+    serviceName: "Cross-DEX Perpetual Funding Rate Arbitrage Scanner (Hyperliquid × dYdX v4)",
+    description: "Real-time cross-venue perpetual funding-rate arbitrage scanner for quant & trading agents: aggregates 235+ Hyperliquid and dYdX v4 perpetual markets, normalizes hourly funding to annualized APR, computes exact long/short venue carry spreads, oracle basis bps, open interest & 24h volume.",
+    tags: ["funding-rate","arbitrage","hyperliquid","dydx","perpetuals","defi","quant","trading"],
+    exampleInput: { limit: 15, min_apr: 5 },
+    inputSchema: { properties: { symbol: { type: "string", description: "Optional ticker filter (e.g. BTC, ETH, SOL)." }, min_apr: { type: "number", default: 0, description: "Minimum annualized cross-venue funding spread APR (%)." }, limit: { type: "integer", default: 15, description: "Max arbitrage opportunities to return (1-40)." } } },
+    outputExample: { matched_markets: 65, opportunities: [{ symbol: "BTC", hyperliquid_apr_pct: 10.95, dydx_apr_pct: -2.83, net_spread_apr_pct: 13.78, short_venue: "hyperliquid", long_venue: "dydx_v4" }] }
+  },
+  "/api/prediction-arb": {
+    amount: "10000", priceLabel: "$0.01",
+    serviceName: "Cross-Exchange Prediction Market Arbitrage & Dislocation Scanner (Polymarket × Kalshi)",
+    description: "Real-time prediction market arbitrage intelligence for trading agents: scans top active Polymarket and Kalshi markets for cross-exchange probability spreads, intra-market YES+NO sum mispricings, and high-liquidity near-resolution carry opportunities.",
+    tags: ["polymarket","kalshi","prediction-market","arbitrage","trading","signals","quant"],
+    exampleInput: { limit: 12 },
+    inputSchema: { properties: { query: { type: "string", description: "Optional keyword filter (e.g. bitcoin, fed, rate, nvidia)." }, min_spread_bps: { type: "integer", default: 100, description: "Minimum cross-exchange spread in basis points." }, limit: { type: "integer", default: 12, description: "Max signals per category (1-30)." } } },
+    outputExample: { polymarket_scanned: 100, kalshi_scanned: 100, cross_exchange_matches: [], intra_market_signals: [{ question: "...", yes_prob: 0.94, no_prob: 0.05, sum_deviation_bps: 100 }] }
+  },
   "/api/site-intel": {
     amount: "3000", priceLabel: "$0.003",
     serviceName: "Website Security & AI-Readiness Inspector",
@@ -725,10 +743,192 @@ async function handleMcpSecurityScan(params, selfOrigin, selfCfg) {
   const manifestSha256 = [...new Uint8Array(digestBuf)].map(b => b.toString(16).padStart(2, "0")).join("");
   return { target_url: targetUrl.toString(), protocol_version: protocolVersion, server_info: serverInfo, latency_ms: latencyMs, tools_count: tools.length, sensitive_tools_count: sensitiveSurfaceCount, risk_score: riskScore, verdict, findings_count: findings.length, findings: findings.slice(0, 40), manifest_sha256: manifestSha256, transport_notes: transportNotes, scanned_at: new Date().toISOString() };
 }
+async function handleFundingArb(params) {
+  const symFilter = String(params.symbol || "").trim().toUpperCase().replace(/-USD.*$/, "");
+  const minApr = Number(params.min_apr || 0) || 0;
+  const limit = Math.max(1, Math.min(40, Number(params.limit || 15) || 15));
+  const [hlResp, dydxResp] = await Promise.all([
+    fetch("https://api.hyperliquid.xyz/info", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "User-Agent": USER_AGENT },
+      body: JSON.stringify({ type: "metaAndAssetCtxs" }),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+    }).then(r => r.ok ? r.json() : null).catch(() => null),
+    fetchJsonSafe("https://indexer.dydx.trade/v4/perpetualMarkets?limit=250", { maxBytes: MAX_TWSE_BYTES, cacheTtl: 30 }).catch(() => null)
+  ]);
+  const hlMap = new Map();
+  const hlList = [];
+  if (Array.isArray(hlResp) && Array.isArray(hlResp[0]?.universe) && Array.isArray(hlResp[1])) {
+    const uni = hlResp[0].universe, ctxs = hlResp[1];
+    for (let i = 0; i < Math.min(uni.length, ctxs.length); i++) {
+      const sym = String(uni[i]?.name || "").toUpperCase();
+      const c = ctxs[i] || {};
+      const rate1h = toNum(c.funding, null);
+      if (!sym || rate1h === null) continue;
+      const apr = Number((rate1h * 24 * 365 * 100).toFixed(2));
+      const item = { symbol: sym, funding_1h_pct: Number((rate1h * 100).toFixed(5)), apr_pct: apr, mark_px: toNum(c.markPx, null), oracle_px: toNum(c.oraclePx, null), open_interest_usd: toNum(c.openInterest, 0) * toNum(c.oraclePx, 0), volume_24h_usd: toNum(c.dayNtlVlm, 0) };
+      hlMap.set(sym, item);
+      hlList.push(item);
+    }
+  }
+  const dydxMap = new Map();
+  const rawDydx = dydxResp?.markets || {};
+  for (const [ticker, m] of Object.entries(rawDydx)) {
+    if (String(m?.status || "").toUpperCase() !== "ACTIVE") continue;
+    const sym = ticker.replace(/-USD$/i, "").toUpperCase();
+    const rate1h = toNum(m?.nextFundingRate, null);
+    if (!sym || rate1h === null) continue;
+    const oraclePx = toNum(m?.oraclePrice, null);
+    dydxMap.set(sym, { symbol: sym, ticker, funding_1h_pct: Number((rate1h * 100).toFixed(5)), apr_pct: Number((rate1h * 24 * 365 * 100).toFixed(2)), oracle_px: oraclePx, open_interest_usd: toNum(m?.openInterest, 0) * (oraclePx || 0), volume_24h_usd: toNum(m?.volume24H, 0) });
+  }
+  const opportunities = [];
+  for (const [sym, h] of hlMap.entries()) {
+    const d = dydxMap.get(sym);
+    if (!d) continue;
+    if (symFilter && sym !== symFilter) continue;
+    const diff = Number((h.apr_pct - d.apr_pct).toFixed(2));
+    const netSpread = Math.abs(diff);
+    if (netSpread < minApr) continue;
+    const shortVenue = diff >= 0 ? "hyperliquid" : "dydx_v4";
+    const longVenue = diff >= 0 ? "dydx_v4" : "hyperliquid";
+    const basisBps = (h.oracle_px && d.oracle_px) ? Number((((h.oracle_px - d.oracle_px) / d.oracle_px) * 10000).toFixed(2)) : null;
+    opportunities.push({
+      symbol: sym,
+      net_spread_apr_pct: netSpread,
+      short_venue: shortVenue,
+      long_venue: longVenue,
+      hyperliquid_apr_pct: h.apr_pct,
+      dydx_apr_pct: d.apr_pct,
+      hyperliquid_1h_pct: h.funding_1h_pct,
+      dydx_1h_pct: d.funding_1h_pct,
+      oracle_basis_bps: basisBps,
+      hyperliquid_vol_24h_usd: Math.round(h.volume_24h_usd),
+      dydx_vol_24h_usd: Math.round(d.volume_24h_usd)
+    });
+  }
+  opportunities.sort((a, b) => b.net_spread_apr_pct - a.net_spread_apr_pct);
+  const topHlExtremes = hlList
+    .filter(x => (!symFilter || x.symbol === symFilter) && x.volume_24h_usd >= 100000)
+    .sort((a, b) => Math.abs(b.apr_pct) - Math.abs(a.apr_pct))
+    .slice(0, Math.min(10, limit))
+    .map(x => ({ symbol: x.symbol, venue: "hyperliquid", apr_pct: x.apr_pct, funding_1h_pct: x.funding_1h_pct, carry_bias: x.apr_pct >= 0 ? "SHORT_PERP_LONG_SPOT" : "LONG_PERP_SHORT_SPOT", volume_24h_usd: Math.round(x.volume_24h_usd) }));
+  return {
+    venues: { hyperliquid_markets: hlMap.size, dydx_v4_markets: dydxMap.size },
+    matched_markets: opportunities.length,
+    symbol_filter: symFilter || "ALL",
+    min_apr_filter: minApr,
+    opportunities: opportunities.slice(0, limit),
+    top_single_venue_carry: topHlExtremes,
+    fetched_at: new Date().toISOString()
+  };
+}
+const PRED_STOPWORDS = new Set(["will","the","in","of","to","a","an","by","on","for","be","is","are","at","before","after","or","and","from","with","this","that","than","more","less","above","below","over","under","2025","2026","2027"]);
+function predTokens(text) {
+  return new Set(String(text || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(w => w.length >= 3 && !PRED_STOPWORDS.has(w)));
+}
+async function handlePredictionArb(params) {
+  const qFilter = String(params.query || "").trim().toLowerCase();
+  const minSpreadBps = Math.max(0, Number(params.min_spread_bps || 100) || 100);
+  const limit = Math.max(1, Math.min(30, Number(params.limit || 12) || 12));
+  const [polyRaw, kalshiRaw] = await Promise.all([
+    fetchJsonSafe("https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=100&order=volume24hr&ascending=false", { maxBytes: MAX_TWSE_BYTES, cacheTtl: 60 }).catch(() => []),
+    fetchJsonSafe("https://api.elections.kalshi.com/trade-api/v2/markets?limit=100&status=open", { maxBytes: MAX_TWSE_BYTES, cacheTtl: 60 }).catch(() => null)
+  ]);
+  const polyMkts = (Array.isArray(polyRaw) ? polyRaw : []).map(m => {
+    const prices = parseJsonArrayField(m.outcomePrices).map(x => toNum(x, null));
+    const yes = prices[0], no = prices[1];
+    return {
+      id: m.id,
+      slug: m.slug,
+      question: String(m.question || "").trim(),
+      yes_prob: yes,
+      no_prob: no,
+      volume_24h: toNum(m.volume24hr, 0),
+      liquidity: toNum(m.liquidityNum ?? m.liquidity, 0),
+      end_date: m.endDate || null,
+      tokens: predTokens(m.question)
+    };
+  }).filter(m => m.question && m.yes_prob !== null && (!qFilter || m.question.toLowerCase().includes(qFilter)));
+
+  const kalshiMkts = (Array.isArray(kalshiRaw?.markets) ? kalshiRaw.markets : []).map(m => {
+    const yesAsk = toNum(m.yes_ask, null), yesBid = toNum(m.yes_bid, null), lastP = toNum(m.last_price, null);
+    const rawYes = yesBid !== null && yesAsk !== null ? (yesBid + yesAsk) / 2 : (lastP ?? yesAsk ?? yesBid);
+    const yesProb = rawYes !== null ? (rawYes > 1 ? Number((rawYes / 100).toFixed(4)) : Number(rawYes.toFixed(4))) : null;
+    const title = String(m.title || m.subtitle || m.ticker || "").trim();
+    return { ticker: m.ticker, title, yes_prob: yesProb, volume_24h: toNum(m.volume_24h ?? m.volume, 0), close_time: m.close_time || null, tokens: predTokens(title) };
+  }).filter(m => m.title && m.yes_prob !== null && (!qFilter || m.title.toLowerCase().includes(qFilter)));
+
+  const crossMatches = [];
+  for (const p of polyMkts) {
+    if (p.tokens.size < 2) continue;
+    let best = null, bestScore = 0;
+    for (const k of kalshiMkts) {
+      if (k.tokens.size < 2) continue;
+      let inter = 0;
+      for (const t of p.tokens) if (k.tokens.has(t)) inter++;
+      if (inter < 2) continue;
+      const union = p.tokens.size + k.tokens.size - inter;
+      const jacc = inter / union;
+      if (jacc >= 0.35 && jacc > bestScore) { bestScore = jacc; best = k; }
+    }
+    if (best) {
+      const spreadBps = Math.round(Math.abs(p.yes_prob - best.yes_prob) * 10000);
+      if (spreadBps >= minSpreadBps) {
+        crossMatches.push({
+          similarity: Number(bestScore.toFixed(2)),
+          spread_bps: spreadBps,
+          direction: p.yes_prob < best.yes_prob ? "BUY_POLYMARKET_YES_SELL_KALSHI_YES" : "BUY_KALSHI_YES_SELL_POLYMARKET_YES",
+          polymarket_question: p.question,
+          kalshi_title: best.title,
+          kalshi_ticker: best.ticker,
+          polymarket_yes: p.yes_prob,
+          kalshi_yes: best.yes_prob,
+          polymarket_vol_24h: Math.round(p.volume_24h),
+          kalshi_vol_24h: Math.round(best.volume_24h)
+        });
+      }
+    }
+  }
+  crossMatches.sort((a, b) => b.spread_bps - a.spread_bps);
+
+  const intraSignals = [];
+  for (const p of polyMkts) {
+    if (p.no_prob === null) continue;
+    const sum = Number((p.yes_prob + p.no_prob).toFixed(4));
+    const devBps = Math.round(Math.abs(1 - sum) * 10000);
+    const highCarry = (p.yes_prob >= 0.88 && p.yes_prob <= 0.985 && p.volume_24h >= 50000);
+    if (devBps >= 30 || highCarry) {
+      intraSignals.push({
+        question: p.question,
+        slug: p.slug,
+        yes_prob: p.yes_prob,
+        no_prob: p.no_prob,
+        yes_plus_no: sum,
+        sum_deviation_bps: devBps,
+        signal_type: devBps >= 30 ? (sum < 1 ? "UNDERPRICED_BUNDLE" : "OVERPRICED_BUNDLE") : "HIGH_PROB_CARRY",
+        volume_24h: Math.round(p.volume_24h),
+        liquidity: Math.round(p.liquidity),
+        end_date: p.end_date
+      });
+    }
+  }
+  intraSignals.sort((a, b) => (b.sum_deviation_bps - a.sum_deviation_bps) || (b.volume_24h - a.volume_24h));
+
+  return {
+    venues: { polymarket_scanned: polyMkts.length, kalshi_scanned: kalshiMkts.length },
+    query_filter: qFilter || "ALL",
+    min_spread_bps: minSpreadBps,
+    cross_exchange_matches: crossMatches.slice(0, limit),
+    intra_market_signals: intraSignals.slice(0, limit),
+    fetched_at: new Date().toISOString()
+  };
+}
 const TOOL_TO_PATH = {
   safe_fetch: "/api/safe-fetch",
   ai_supply_chain: "/api/ai-supply-chain",
   tw_institutional_flows: "/api/tw-institutional-flows",
+  funding_arb: "/api/funding-arb",
+  prediction_arb: "/api/prediction-arb",
   mcp_security_scan: "/api/mcp-security-scan",
   x402_preflight: "/api/x402-preflight",
   repo_intel: "/api/repo-intel",
@@ -782,6 +982,8 @@ async function runToolByPath(path, params, origin = "https://x402-agent-toolkit.
   if (path === "/api/safe-fetch") return await handleSafeFetch(params);
   if (path === "/api/ai-supply-chain") return await handleAiSupplyChain(params);
   if (path === "/api/tw-institutional-flows") return await handleTwInstitutionalFlows(params);
+  if (path === "/api/funding-arb") return await handleFundingArb(params);
+  if (path === "/api/prediction-arb") return await handlePredictionArb(params);
   if (path === "/api/mcp-security-scan") return await handleMcpSecurityScan(params, origin, cfg);
   if (path === "/api/x402-preflight") return await handleX402Preflight(params, origin, cfg);
   if (path === "/api/repo-intel") return await handleRepoIntel(params);
@@ -845,7 +1047,7 @@ async function handleMcpRequest(request, cfg) {
     return jsonResponse({ jsonrpc: "2.0", id, error: { code: -32001, message: "Task not found" } }, 200);
   }
   if (method === "initialize") {
-    return jsonResponse({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "x402-agent-toolkit", version: "3.3.5" } } });
+    return jsonResponse({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "x402-agent-toolkit", version: "3.4.0" } } });
   }
   if (method === "tools/list") {
     const tools = Object.entries(TOOL_TO_PATH).map(([name, p]) => {
@@ -889,7 +1091,7 @@ export default {
     if (request.method === "GET" || isHead) {
       if (path === "/") return maybeHead(withSecurityHeaders(new Response(buildLandingHtml(origin, cfg), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }), { isHtml: true }));
       if (path === "/favicon.svg" || path === "/favicon.ico") return maybeHead(withSecurityHeaders(new Response(FAVICON_SVG, { status: 200, headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } }), { isApi: false }));
-      if (path === "/health") return maybeHead(jsonResponse({ status: "ok", version: "3.3.6", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false));
+      if (path === "/health") return maybeHead(jsonResponse({ status: "ok", version: "3.4.0", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false));
       if (path === "/.well-known/402index-verify.txt") return maybeHead(withSecurityHeaders(new Response(FOUR02_INDEX_VERIFY_HASH, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false }));
       if (path === "/skill.md" || path === "/SKILL.md") return maybeHead(withSecurityHeaders(new Response("---\nname: x402-agent-toolkit\ndescription: Pay-per-call Base Mainnet USDC x402 v2 + Streamable HTTP MCP intelligence & security tools (TWSE financials, institutional flows, 24-company Taiwan AI supply chain, Polymarket/DEX signals, Safe-Fetch prompt-injection firewall, MCP tool-poisoning scanner).\n---\n\n" + buildLlmsTxt(origin, cfg), { status: 200, headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=3600" } }), { isApi: false }));
       if (path === "/.well-known/mcp.json" || path === "/.well-known/mcp/server-card.json") return maybeHead(jsonResponse({ name: "x402-agent-toolkit", version: "3.3.4", description: "Open-source pay-per-call Streamable HTTP MCP server on Base Mainnet USDC (12 intelligence & security tools; initialize and tools/list are free, tools/call gated by x402 v2).", protocolVersion: "2025-03-26", transport: "streamable-http", endpoint: origin + "/mcp", authentication: { type: "x402", discovery: "none", network: cfg.network, asset: cfg.asset, payTo: cfg.payTo }, toolsCount: Object.keys(TOOL_TO_PATH).length, tools: Object.keys(TOOL_TO_PATH), documentationUrl: origin + "/openapi.json", repository: "https://github.com/BreezeKitten/x402-agent-toolkit" }, 200, {}, false));
