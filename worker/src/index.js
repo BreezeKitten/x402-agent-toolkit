@@ -944,7 +944,7 @@ function buildAgentCard(origin, cfg) {
     name: "x402 Agent Toolkit",
     description: "Autonomous pay-per-request intelligence & security agent on Base Mainnet USDC (x402 v2): Taiwan TWSE financials & institutional flows, 24-company AI hardware supply chain, Polymarket+CLOB & Multi-DEX signals, MCP tool-poisoning scanner, Safe-Fetch prompt-injection firewall & web extraction.",
     url: origin,
-    version: "3.3.0",
+    version: "3.4.2",
     documentationUrl: origin + "/openapi.json",
     capabilities: { streaming: false, pushNotifications: false, stateTransitionHistory: false, mcp: origin + "/mcp", x402: true, extensions: [{ uri: "https://github.com/google-a2a/a2a-x402/v0.1", description: "Supports x402 v2 pay-per-request settlement in USDC on Base Mainnet (eip155:8453).", required: true }] },
     authentication: { schemes: ["x402"], credentials: null, x402: { version: 2, network: cfg.network, asset: cfg.asset, payTo: cfg.payTo, facilitator: cfg.facilitatorUrl } },
@@ -958,7 +958,7 @@ function buildAgentCard(origin, cfg) {
 }
 function buildLlmsTxt(origin, cfg) {
   const lines = [
-    "# x402 Agent Toolkit (v3.3)",
+    "# x402 Agent Toolkit (v3.4)",
     "",
     "> Pay-per-request edge APIs & Remote MCP Server for AI agents. No API keys or accounts — pay automatically via HTTP 402 (USDC on Base Mainnet).",
     "",
@@ -1003,10 +1003,12 @@ async function handleMcpRequest(request, cfg) {
   let rpc; try { rpc = JSON.parse(new TextDecoder().decode(rb)); } catch { return jsonResponse({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400); }
   const id = rpc?.id ?? null;
   const method = String(rpc?.method || "");
-  if (method === "notifications/initialized") return withSecurityHeaders(new Response(null, { status: 202 }), { isApi: true });
+  if (method.startsWith("notifications/")) return withSecurityHeaders(new Response(null, { status: 202 }), { isApi: true });
   if (method === "ping") return jsonResponse({ jsonrpc: "2.0", id, result: {} });
   if (method === "resources/list") return jsonResponse({ jsonrpc: "2.0", id, result: { resources: [] } });
+  if (method === "resources/templates/list") return jsonResponse({ jsonrpc: "2.0", id, result: { resourceTemplates: [] } });
   if (method === "prompts/list") return jsonResponse({ jsonrpc: "2.0", id, result: { prompts: [] } });
+  if (method === "logging/setLevel") return jsonResponse({ jsonrpc: "2.0", id, result: {} });
   if (method === "agent/authenticatedExtendedCard" || method === "agent/getAuthenticatedExtendedCard") {
     return jsonResponse({ jsonrpc: "2.0", id, result: buildAgentCard(origin, cfg) });
   }
@@ -1014,7 +1016,7 @@ async function handleMcpRequest(request, cfg) {
     const taskId = String(rpc?.params?.id || ("task-" + Date.now()));
     const contextId = String(rpc?.params?.message?.contextId || ("ctx-" + Date.now()));
     const defaultSpec = ROUTE_SPECS["/api/tw-stock-intel"];
-    const summaryText = "x402 Agent Toolkit v3.3.5 is online (12 pay-per-call skills on Base Mainnet USDC via x402 v2, plus Streamable HTTP MCP at " + origin + "/mcp). Send an HTTP GET/POST with x402 PAYMENT-SIGNATURE to any endpoint in " + origin + "/.well-known/x402 or call tools via " + origin + "/mcp.";
+    const summaryText = "x402 Agent Toolkit v3.4.2 is online (14 pay-per-call skills on Base Mainnet USDC via x402 v2, plus Streamable HTTP MCP at " + origin + "/mcp). Send an HTTP GET/POST with x402 PAYMENT-SIGNATURE to any endpoint in " + origin + "/.well-known/x402 or call tools via " + origin + "/mcp.";
     return jsonResponse({
       jsonrpc: "2.0",
       id,
@@ -1047,7 +1049,7 @@ async function handleMcpRequest(request, cfg) {
     return jsonResponse({ jsonrpc: "2.0", id, error: { code: -32001, message: "Task not found" } }, 200);
   }
   if (method === "initialize") {
-    return jsonResponse({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "x402-agent-toolkit", version: "3.4.0" } } });
+    return jsonResponse({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "x402-agent-toolkit", version: "3.4.2" } } });
   }
   if (method === "tools/list") {
     const tools = Object.entries(TOOL_TO_PATH).map(([name, p]) => {
@@ -1079,7 +1081,7 @@ async function handleMcpRequest(request, cfg) {
       return jsonResponse({ jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: err?.statusCode ? err.message : "Upstream error" }] } }, status >= 500 ? 502 : 400);
     }
   }
-  return jsonResponse({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: " + method } }, 400);
+  return jsonResponse({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: " + method } }, 200);
 }
 export default {
   async fetch(request, env, ctx) {
@@ -1091,11 +1093,11 @@ export default {
     if (request.method === "GET" || isHead) {
       if (path === "/") return maybeHead(withSecurityHeaders(new Response(buildLandingHtml(origin, cfg), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }), { isHtml: true }));
       if (path === "/favicon.svg" || path === "/favicon.ico") return maybeHead(withSecurityHeaders(new Response(FAVICON_SVG, { status: 200, headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } }), { isApi: false }));
-      if (path === "/health") return maybeHead(jsonResponse({ status: "ok", version: "3.4.1", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false));
+      if (path === "/health") return maybeHead(jsonResponse({ status: "ok", version: "3.4.2", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false));
       if (path === "/.well-known/402index-verify.txt") return maybeHead(withSecurityHeaders(new Response(FOUR02_INDEX_VERIFY_HASH, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false }));
       if (path === "/.well-known/security.txt") return maybeHead(withSecurityHeaders(new Response("Contact: https://github.com/BreezeKitten/x402-agent-toolkit/security/advisories\nCanonical: " + origin + "/.well-known/security.txt\nPolicy: https://github.com/BreezeKitten/x402-agent-toolkit\nExpires: 2027-12-31T23:59:59Z\n", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=86400" } }), { isApi: false }));
-      if (path === "/skill.md" || path === "/SKILL.md") return maybeHead(withSecurityHeaders(new Response("---\nname: x402-agent-toolkit\ndescription: Pay-per-call Base Mainnet USDC x402 v2 + Streamable HTTP MCP intelligence & security tools (TWSE financials, institutional flows, 24-company Taiwan AI supply chain, Polymarket/DEX signals, Safe-Fetch prompt-injection firewall, MCP tool-poisoning scanner).\n---\n\n" + buildLlmsTxt(origin, cfg), { status: 200, headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=3600" } }), { isApi: false }));
-      if (path === "/.well-known/mcp.json" || path === "/.well-known/mcp/server-card.json") return maybeHead(jsonResponse({ name: "x402-agent-toolkit", version: "3.3.4", description: "Open-source pay-per-call Streamable HTTP MCP server on Base Mainnet USDC (12 intelligence & security tools; initialize and tools/list are free, tools/call gated by x402 v2).", protocolVersion: "2025-03-26", transport: "streamable-http", endpoint: origin + "/mcp", authentication: { type: "x402", discovery: "none", network: cfg.network, asset: cfg.asset, payTo: cfg.payTo }, toolsCount: Object.keys(TOOL_TO_PATH).length, tools: Object.keys(TOOL_TO_PATH), documentationUrl: origin + "/openapi.json", repository: "https://github.com/BreezeKitten/x402-agent-toolkit" }, 200, {}, false));
+      if (path === "/skill.md" || path === "/SKILL.md") return maybeHead(withSecurityHeaders(new Response("---\nname: x402-agent-toolkit\ndescription: Pay-per-call Base Mainnet USDC x402 v2 + Streamable HTTP MCP intelligence & security tools (TWSE financials, institutional flows, 24-company Taiwan AI supply chain, Polymarket/Kalshi/DEX arb signals, Safe-Fetch prompt-injection firewall, MCP tool-poisoning scanner).\n---\n\n" + buildLlmsTxt(origin, cfg), { status: 200, headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=3600" } }), { isApi: false }));
+      if (path === "/.well-known/mcp.json" || path === "/.well-known/mcp/server-card.json") return maybeHead(jsonResponse({ name: "x402-agent-toolkit", version: "3.4.2", description: "Open-source pay-per-call Streamable HTTP MCP server on Base Mainnet USDC (14 intelligence & security tools; initialize and tools/list are free, tools/call gated by x402 v2).", protocolVersion: "2025-03-26", transport: "streamable-http", endpoint: origin + "/mcp", authentication: { type: "x402", discovery: "none", network: cfg.network, asset: cfg.asset, payTo: cfg.payTo }, toolsCount: Object.keys(TOOL_TO_PATH).length, tools: Object.keys(TOOL_TO_PATH), documentationUrl: origin + "/openapi.json", repository: "https://github.com/BreezeKitten/x402-agent-toolkit" }, 200, {}, false));
       if (path === "/.well-known/agent-card.json" || path === "/.well-known/agent.json") return maybeHead(jsonResponse(buildAgentCard(origin, cfg), 200, {}, false));
       if (path === "/llms.txt") return maybeHead(withSecurityHeaders(new Response(buildLlmsTxt(origin, cfg), { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false }));
       if (path === "/robots.txt") return maybeHead(withSecurityHeaders(new Response("User-agent: *\nAllow: /\nSitemap: " + origin + "/sitemap.xml\n", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false }));
