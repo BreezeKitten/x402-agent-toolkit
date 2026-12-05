@@ -978,6 +978,28 @@ function buildLlmsTxt(origin, cfg) {
   }
   return lines.join("\n") + "\n";
 }
+function buildLlmsFullTxt(origin, cfg) {
+  const lines = [
+    buildLlmsTxt(origin, cfg).trimEnd(),
+    "",
+    "## Detailed Tool Schemas & Example Inputs",
+    ""
+  ];
+  for (const [tool, p] of Object.entries(TOOL_TO_PATH)) {
+    const s = ROUTE_SPECS[p];
+    lines.push("### " + tool + " — `" + p + "` (" + s.priceLabel + " USDC / " + s.amount + " atomic USDC)");
+    lines.push("- Service: " + s.serviceName);
+    lines.push("- Description: " + s.description);
+    lines.push("- Tags: " + (s.tags || []).join(", "));
+    lines.push("- Input Schema: `" + JSON.stringify(s.inputSchema) + "`");
+    lines.push("- Example Input: `" + JSON.stringify(s.exampleInput) + "`");
+    lines.push("");
+  }
+  lines.push("## Payment & MCP Quickstart");
+  lines.push("- Free MCP discovery: POST " + origin + "/mcp with `{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}`");
+  lines.push("- Paid call: include x402 v2 `PAYMENT-SIGNATURE` header (Base Mainnet USDC `" + cfg.asset + "` to `" + cfg.payTo + "` via `" + cfg.facilitatorUrl + "`).");
+  return lines.join("\n") + "\n";
+}
 async function runToolByPath(path, params, origin = "https://x402-agent-toolkit.x402-edge-tools.workers.dev", cfg = null) {
   if (path === "/api/safe-fetch") return await handleSafeFetch(params);
   if (path === "/api/ai-supply-chain") return await handleAiSupplyChain(params);
@@ -1093,15 +1115,16 @@ export default {
     if (request.method === "GET" || isHead) {
       if (path === "/") return maybeHead(withSecurityHeaders(new Response(buildLandingHtml(origin, cfg), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }), { isHtml: true }));
       if (path === "/favicon.svg" || path === "/favicon.ico") return maybeHead(withSecurityHeaders(new Response(FAVICON_SVG, { status: 200, headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } }), { isApi: false }));
-      if (path === "/health") return maybeHead(jsonResponse({ status: "ok", version: "3.4.3", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false));
+      if (path === "/health") return maybeHead(jsonResponse({ status: "ok", version: "3.4.4", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false));
       if (path === "/.well-known/402index-verify.txt") return maybeHead(withSecurityHeaders(new Response(FOUR02_INDEX_VERIFY_HASH, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false }));
       if (path === "/.well-known/security.txt") return maybeHead(withSecurityHeaders(new Response("Contact: https://github.com/BreezeKitten/x402-agent-toolkit/security/advisories\nCanonical: " + origin + "/.well-known/security.txt\nPolicy: https://github.com/BreezeKitten/x402-agent-toolkit\nExpires: 2027-12-31T23:59:59Z\n", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=86400" } }), { isApi: false }));
       if (path === "/skill.md" || path === "/SKILL.md") return maybeHead(withSecurityHeaders(new Response("---\nname: x402-agent-toolkit\ndescription: Pay-per-call Base Mainnet USDC x402 v2 + Streamable HTTP MCP intelligence & security tools (TWSE financials, institutional flows, 24-company Taiwan AI supply chain, Polymarket/Kalshi/DEX arb signals, Safe-Fetch prompt-injection firewall, MCP tool-poisoning scanner).\n---\n\n" + buildLlmsTxt(origin, cfg), { status: 200, headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=3600" } }), { isApi: false }));
       if (path === "/.well-known/mcp.json" || path === "/.well-known/mcp/server-card.json") return maybeHead(jsonResponse({ name: "x402-agent-toolkit", version: "3.4.2", description: "Open-source pay-per-call Streamable HTTP MCP server on Base Mainnet USDC (14 intelligence & security tools; initialize and tools/list are free, tools/call gated by x402 v2).", protocolVersion: "2025-03-26", transport: "streamable-http", endpoint: origin + "/mcp", authentication: { type: "x402", discovery: "none", network: cfg.network, asset: cfg.asset, payTo: cfg.payTo }, toolsCount: Object.keys(TOOL_TO_PATH).length, tools: Object.keys(TOOL_TO_PATH), documentationUrl: origin + "/openapi.json", repository: "https://github.com/BreezeKitten/x402-agent-toolkit" }, 200, {}, false));
       if (path === "/.well-known/agent-card.json" || path === "/.well-known/agent.json") return maybeHead(jsonResponse(buildAgentCard(origin, cfg), 200, {}, false));
       if (path === "/llms.txt") return maybeHead(withSecurityHeaders(new Response(buildLlmsTxt(origin, cfg), { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false }));
+      if (path === "/llms-full.txt") return maybeHead(withSecurityHeaders(new Response(buildLlmsFullTxt(origin, cfg), { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" } }), { isApi: false }));
       if (path === "/robots.txt") return maybeHead(withSecurityHeaders(new Response("User-agent: *\nAllow: /\nSitemap: " + origin + "/sitemap.xml\n", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false }));
-      if (path === "/sitemap.xml") { const urls = ["/", "/llms.txt", "/openapi.json", "/.well-known/x402", "/.well-known/agent-card.json", "/mcp"]; const xml = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + urls.map(u => "<url><loc>" + escapeHtml(origin + u) + "</loc></url>").join("") + "</urlset>"; return maybeHead(withSecurityHeaders(new Response(xml, { status: 200, headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" } }), { isApi: false })); }
+      if (path === "/sitemap.xml") { const urls = ["/", "/llms.txt", "/llms-full.txt", "/skill.md", "/openapi.json", "/.well-known/x402", "/.well-known/agent-card.json", "/.well-known/mcp.json", "/mcp"]; const xml = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + urls.map(u => "<url><loc>" + escapeHtml(origin + u) + "</loc></url>").join("") + "</urlset>"; return maybeHead(withSecurityHeaders(new Response(xml, { status: 200, headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" } }), { isApi: false })); }
       if (path === "/.well-known/x402" || path === "/.well-known/x402.json") return maybeHead(jsonResponse(buildDiscoveryManifest(origin, cfg), 200, {}, false));
       if (path === "/discovery/resources") { const m = buildDiscoveryManifest(origin, cfg); return maybeHead(jsonResponse({ x402Version: 2, items: m.resources }, 200, {}, false)); }
       if (path === "/openapi.json") return maybeHead(jsonResponse(buildOpenApiSpec(origin, cfg), 200, {}, false));
