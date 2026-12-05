@@ -1085,7 +1085,7 @@ async function handleMcpRequest(request, cfg) {
 }
 export default {
   async fetch(request, env, ctx) {
-    if (request.method === "OPTIONS") return withSecurityHeaders(new Response(null, { status: 204, headers: { "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE, X-PAYMENT", "Access-Control-Max-Age": "86400" } }), { isApi: true });
+    if (request.method === "OPTIONS") return withSecurityHeaders(new Response(null, { status: 204, headers: { "Access-Control-Allow-Methods": "GET, POST, DELETE, HEAD, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, PAYMENT-SIGNATURE, X-PAYMENT, Mcp-Session-Id", "Access-Control-Max-Age": "86400" } }), { isApi: true });
     let cfg; try { cfg = getConfig(env); } catch (err) { console.error(JSON.stringify({ level: "error", event: "config_error", message: String(err.message) })); return jsonResponse({ error: "Server misconfiguration" }, 500); }
     const url = new URL(request.url), origin = url.origin, path = url.pathname.replace(/\/+$/, "") || "/";
     const isHead = request.method === "HEAD";
@@ -1093,7 +1093,7 @@ export default {
     if (request.method === "GET" || isHead) {
       if (path === "/") return maybeHead(withSecurityHeaders(new Response(buildLandingHtml(origin, cfg), { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }), { isHtml: true }));
       if (path === "/favicon.svg" || path === "/favicon.ico") return maybeHead(withSecurityHeaders(new Response(FAVICON_SVG, { status: 200, headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" } }), { isApi: false }));
-      if (path === "/health") return maybeHead(jsonResponse({ status: "ok", version: "3.4.2", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false));
+      if (path === "/health") return maybeHead(jsonResponse({ status: "ok", version: "3.4.3", endpoints: Object.keys(ROUTE_SPECS), mcp: origin + "/mcp", agent_card: origin + "/.well-known/agent-card.json", network: cfg.network, asset: cfg.asset, pay_to: cfg.payTo, x402_enabled: true }, 200, {}, false));
       if (path === "/.well-known/402index-verify.txt") return maybeHead(withSecurityHeaders(new Response(FOUR02_INDEX_VERIFY_HASH, { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }), { isApi: false }));
       if (path === "/.well-known/security.txt") return maybeHead(withSecurityHeaders(new Response("Contact: https://github.com/BreezeKitten/x402-agent-toolkit/security/advisories\nCanonical: " + origin + "/.well-known/security.txt\nPolicy: https://github.com/BreezeKitten/x402-agent-toolkit\nExpires: 2027-12-31T23:59:59Z\n", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=86400" } }), { isApi: false }));
       if (path === "/skill.md" || path === "/SKILL.md") return maybeHead(withSecurityHeaders(new Response("---\nname: x402-agent-toolkit\ndescription: Pay-per-call Base Mainnet USDC x402 v2 + Streamable HTTP MCP intelligence & security tools (TWSE financials, institutional flows, 24-company Taiwan AI supply chain, Polymarket/Kalshi/DEX arb signals, Safe-Fetch prompt-injection firewall, MCP tool-poisoning scanner).\n---\n\n" + buildLlmsTxt(origin, cfg), { status: 200, headers: { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "public, max-age=3600" } }), { isApi: false }));
@@ -1107,6 +1107,7 @@ export default {
       if (path === "/openapi.json") return maybeHead(jsonResponse(buildOpenApiSpec(origin, cfg), 200, {}, false));
     }
     if ((path === "/mcp" || path === "/") && request.method === "POST") return await handleMcpRequest(request, cfg);
+    if ((path === "/mcp" || path === "/") && request.method === "DELETE") return withSecurityHeaders(new Response(null, { status: 204 }), { isApi: true });
     if (path === "/mcp" && (request.method === "GET" || isHead)) return maybeHead(jsonResponse({ protocol: "mcp-streamable-http", version: "2025-03-26", server: "x402-agent-toolkit", hint: "Send JSON-RPC 2.0 POST requests (initialize, tools/list free; tools/call via x402)." }, 200, {}, false));
     const spec = ROUTE_SPECS[path]; if (!spec || (request.method !== "GET" && request.method !== "POST" && !isHead)) return jsonResponse({ error: "Not found" }, 404);
     if (isHead) return maybeHead(buildPaymentRequiredResponse(request, cfg, spec, "Payment required"));
