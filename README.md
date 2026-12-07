@@ -15,13 +15,14 @@ An open-source, zero-custody, security-hardened suite of **4 production Cloudfla
 | **x402 Agent Toolkit v3.4** | `https://x402-agent-toolkit.x402-edge-tools.workers.dev` | **14 paid x402 v2 endpoints + Remote MCP (`/mcp`) + Google A2A JSON-RPC 2.0** (Base Mainnet USDC via PayAI Facilitator) |
 | **Taiwan Market Pulse** | `https://taiwan-market-pulse.x402-edge-tools.workers.dev` | Free KV + Cron-updated TWSE / Taiwan AI Supply Chain (`$NVDA/$TSM`) & Polymarket portal + RSS (`/feed.xml`) + RSL 1.0 (`/license.xml`) |
 | **ZeroLeak** | `https://zeroleak.x402-edge-tools.workers.dev` | 100% client-side "0 bytes uploaded" secret & PII scrubber (`script-src 'self'` CSP) + **on-chain Base USDC Pro unlock ($9)** |
-| **Base Wallet Hygiene Check** | `https://base-hygiene.x402-edge-tools.workers.dev` | Live Base Mainnet ERC-20 approval risk scanner + Farcaster Mini App (`/.well-known/farcaster.json`) + dynamic SVG grade cards + **$1 Base USDC CSV audit** |
 
 ### Public Directory Listings & Verified On-Chain Settlement
+- **Official MCP Registry:** `io.github.BreezeKitten/x402-agent-toolkit` (`registry.modelcontextprotocol.io`)
+- **Glama MCP Connectors:** `https://glama.ai/mcp/connectors/io.github.BreezeKitten/x402-agent-toolkit`
 - **x402scan:** `https://www.x402scan.com/server/660bd5c9-2bf6-491d-8293-c15b232d170a`
 - **A2A Registry:** `https://www.a2a-registry.org/agent/dev.workers.x402_agent_toolkit`
-- **402 Index:** Domain-verified provider (`402index.io`, all 12 endpoints registered)
-- **PayAPI Market:** Listed & settlement-verified on Base Mainnet
+- **402 Index:** Domain-verified provider (`402index.io`, all 14 endpoints live)
+- **PayAPI Market:** 10/10 submitted endpoints live-settlement-verified on Base Mainnet
 - **Base Mainnet Settlement Address (Public Only):** `0xe7702c3d5918eeab4c4b96ad5c821256ee1cb417`
 
 ---
